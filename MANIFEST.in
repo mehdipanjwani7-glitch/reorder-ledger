@@ -1,0 +1,5 @@
+include LICENSE README.md SECURITY.md AGENTS.md CONTRIBUTING.md
+recursive-include tests *.py
+recursive-include research *.md
+recursive-include benchmarks *.py *.json *.md
+prune .local

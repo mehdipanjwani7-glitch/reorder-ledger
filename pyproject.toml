@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "reorder-ledger"
+version = "0.1.0"
+description = "Capture and rebase position mutations across sorted Parquet layout rewrites."
+requires-python = ">=3.11"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{name = "Muhammad Mehdi"}]
+dependencies = ["numpy>=2.0,<3", "pyarrow>=25,<27", "pyiceberg[sql-sqlite]==0.12.0"]
+
+[project.optional-dependencies]
+verify = ["duckdb==2.0.1"]
+external = ["duckdb==2.0.1"]
+
+[project.scripts]
+reorder-ledger = "reorder_ledger.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["reorder_ledger*"]
+
+[tool.ruff]
+target-version = "py311"

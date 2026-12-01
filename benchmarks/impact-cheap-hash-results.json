@@ -1,0 +1,146 @@
+{
+  "engine_sha256": "0ae0b305b0478f2ff474e889eff3271324ff94536e0364737041c5bccfea0b55",
+  "environment": {
+    "python": "3.12.13",
+    "platform": "macOS-27.0.1-arm64-arm-64bit",
+    "numpy": "2.5.5",
+    "pyarrow": "26.0.1",
+    "pyiceberg": "0.12.0",
+    "duckdb": "2.0.1"
+  },
+  "workload": {
+    "rows": 1000000,
+    "rounds": 3,
+    "payload_ascii_bytes_per_row": 128,
+    "query": "Content hash prefix selection over all payloads, writing the computed hash into selected rows",
+    "sort": [
+      "cohort",
+      "payload"
+    ],
+    "mutation_scope": "layout-only",
+    "generation_ms": 711.8599999812432
+  },
+  "median": {
+    "source_parquet_bytes": 22067741,
+    "initial_query_ms": 690.468167013023,
+    "initial_prepare_ms": 4.5581249869428575,
+    "captured_sort_total_ms": 1458.985458011739,
+    "ordinary_sort_total_ms": 1088.3662500418723,
+    "instrumented_capture_work_ms": 185.13862695544958,
+    "paired_sort_difference_ms": 271.5309579507448,
+    "map_bytes": 2556317,
+    "rebase_only_ms": 5.8691250160336494,
+    "rebase_and_commit_ms": 18.734166980721056,
+    "repeat_query_ms": 224.92354200221598,
+    "repeat_prepare_ms": 3.0967919738031924,
+    "fresh_commit_ms": 9.426957985851914,
+    "retry_pipeline_ms": 237.17433400452137
+  },
+  "break_even": {
+    "per_obsolete_batch_saved_ms": 218.4401670238003,
+    "instrumented_extra_capture_ms": 185.13862695544958,
+    "obsolete_batches_to_amortize_capture": 1,
+    "one_batch_net_saved_using_instrumented_capture_ms": 33.30154006835073,
+    "one_batch_net_saved_using_paired_sort_difference_ms": -53.090790926944464
+  },
+  "rounds": [
+    {
+      "round": 0,
+      "rows": 1000000,
+      "mutated_rows": 263,
+      "source_parquet_bytes": 22067741,
+      "initial_query_ms": 925.2561249886639,
+      "initial_prepare_ms": 4.88629104802385,
+      "captured_sort_total_ms": 2787.530915986281,
+      "ordinary_sort_total_ms": 2987.763334007468,
+      "instrumented_capture_work_ms": 176.97316699195653,
+      "paired_sort_difference_ms": -200.2324180211872,
+      "map_bytes": 2556317,
+      "map_codecs": [
+        0,
+        0,
+        0,
+        977
+      ],
+      "rebase_only_ms": 119.24591701244935,
+      "rebase_and_commit_ms": 45.35208299057558,
+      "repeat_query_ms": 224.92354200221598,
+      "repeat_prepare_ms": 3.0967919738031924,
+      "fresh_commit_ms": 9.154000028502196,
+      "retry_pipeline_ms": 237.17433400452137,
+      "map_bytes_read_by_commit": 645117,
+      "map_blocks_read": 230,
+      "ordinary_obsolete_batch_rejected": true,
+      "two_reader_table_fingerprint_equal": true
+    },
+    {
+      "round": 1,
+      "rows": 1000000,
+      "mutated_rows": 263,
+      "source_parquet_bytes": 22067741,
+      "initial_query_ms": 680.5652920156717,
+      "initial_prepare_ms": 2.9074170161038637,
+      "captured_sort_total_ms": 1458.985458011739,
+      "ordinary_sort_total_ms": 1028.295791009441,
+      "instrumented_capture_work_ms": 218.95716799190268,
+      "paired_sort_difference_ms": 430.68966700229794,
+      "map_bytes": 2556317,
+      "map_codecs": [
+        0,
+        0,
+        0,
+        977
+      ],
+      "rebase_only_ms": 5.199083010666072,
+      "rebase_and_commit_ms": 14.828415994998068,
+      "repeat_query_ms": 201.0726659791544,
+      "repeat_prepare_ms": 3.013417008332908,
+      "fresh_commit_ms": 9.426957985851914,
+      "retry_pipeline_ms": 213.51304097333923,
+      "map_bytes_read_by_commit": 645117,
+      "map_blocks_read": 230,
+      "ordinary_obsolete_batch_rejected": true,
+      "two_reader_table_fingerprint_equal": true
+    },
+    {
+      "round": 2,
+      "rows": 1000000,
+      "mutated_rows": 263,
+      "source_parquet_bytes": 22067741,
+      "initial_query_ms": 690.468167013023,
+      "initial_prepare_ms": 4.5581249869428575,
+      "captured_sort_total_ms": 1359.897207992617,
+      "ordinary_sort_total_ms": 1088.3662500418723,
+      "instrumented_capture_work_ms": 185.13862695544958,
+      "paired_sort_difference_ms": 271.5309579507448,
+      "map_bytes": 2556317,
+      "map_codecs": [
+        0,
+        0,
+        0,
+        977
+      ],
+      "rebase_only_ms": 5.8691250160336494,
+      "rebase_and_commit_ms": 18.734166980721056,
+      "repeat_query_ms": 251.6393749974668,
+      "repeat_prepare_ms": 24.784000008367002,
+      "fresh_commit_ms": 10.926124989055097,
+      "retry_pipeline_ms": 287.3494999948889,
+      "map_bytes_read_by_commit": 645117,
+      "map_blocks_read": 230,
+      "ordinary_obsolete_batch_rejected": true,
+      "two_reader_table_fingerprint_equal": true
+    }
+  ],
+  "limits": [
+    "Synthetic data and a local filesystem/SQLite catalog, not customer or distributed production traffic",
+    "OS cache is not flushed; these are paired warm-filesystem measurements, not cloud object-store latency",
+    "Only a pure captured layout intervenes; arbitrary SQL logical concurrency is not validated",
+    "The compactor materializes rows in Arrow and enforces a 10M-row budget; this is not a TB-scale compactor",
+    "Instrumented capture time includes origin bookkeeping, full source/output hashes and index construction, not all cache/memory interference",
+    "Paired total sort differences include scheduling/IO noise and are reported alongside instrumented work",
+    "Fingerprint equality is a probabilistic wide-table check; small-case tests compare exact row multisets",
+    "Map bytes read excludes catalog/manifests and delete-file reads; end-to-end commit time includes them",
+    "No dollar, energy, adoption or revenue savings are inferred"
+  ]
+}
