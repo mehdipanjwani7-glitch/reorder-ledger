@@ -94,6 +94,8 @@ These apply established encoding, hashing, and concurrency techniques. [SPEC.md]
 
 ## Measure the full cost
 
+The [v0.1.0 experimental release](https://github.com/mehdipanjwani7-glitch/reorder-ledger/releases/tag/v0.1.0) contains raw measurements, a report with adverse cases and provenance, installable archives, and SHA-256 checksums.
+
 ```sh
 python -c "import duckdb; duckdb.connect().execute('INSTALL iceberg')"
 REORDER_VERIFY_DUCKDB=1 REORDER_LARGE_TESTS=1 \
@@ -104,9 +106,13 @@ python benchmarks/impact.py --rows 1000000 --rounds 5 \
   --workload analytics-features --out /tmp/reorder-features.json
 python benchmarks/projection.py --rows 1000000 --rounds 3 \
   --workers 3 --out /tmp/reorder-projection.json
+python benchmarks/index_baselines.py --rows 200000 \
+  --out /tmp/reorder-index-baselines.json
 ```
 
 The impact harness creates two actual Iceberg tables from identical data. One retains its pre-sort output through a map; the other rejects its obsolete batch and repeats the same original query against the new layout. It verifies equal selected outputs and equal final table fingerprints. Small-case tests compare exact row multisets.
+
+The separate index experiment writes actual dense uint64 and 16-byte interval representations, verifies every baseline address, and reports their payload sizes alongside the complete authenticated index. It includes contiguous relocation, base deletions, and random permutation. An interval record wins on contiguous inputs. Baseline payloads omit provenance/integrity metadata and their lookups use loaded arrays; these are representation comparisons, not speed comparisons against another project's implementation.
 
 **Map construction is additional work.** The harness includes capture cost, complete sort timings, rebase/commit time, repeat query/output-writing time, and the break-even point. Cheap queries can be faster to repeat. The retained exploratory cheap-hash result demonstrates that tradeoff; it must not be marketed using only the fast rebase phase. Measurements are synthetic local runs, not cloud costs, customer savings, or adoption.
 
