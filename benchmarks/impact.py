@@ -134,7 +134,7 @@ def fingerprint(connection, table):
         FROM iceberg_scan(?)
     """,
         [table.metadata_location],
-    ).fetchone()
+    ).fetchall()[0]
 
 
 def run(rows, rounds, workload="hash-prefix", external=False):

@@ -106,6 +106,13 @@ class IcebergTests(unittest.TestCase):
         )
         self.assertEqual(table.scan().count(), len(data))
 
+    @unittest.skipUnless(os.getenv("REORDER_VERIFY_DUCKDB"), "independent reader")
+    def test_paired_benchmark_reuses_connection_after_fingerprint(self):
+        from benchmarks.impact import run
+
+        result = run(20000, 1)
+        self.assertTrue(result["rounds"][0]["two_reader_table_fingerprint_equal"])
+
     def test_genuine_write_overlap_still_aborts(self):
         old = prepare(self.table, [(self.file, 0)], scope="position-readset")
         peer = prepare(self.table, [(self.file, 0)])
