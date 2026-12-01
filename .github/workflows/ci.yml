@@ -1,0 +1,67 @@
+name: Verify relational invariants and measured recovery
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.12', '3.14']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install '.[external,verify]' ruff==0.17.6 build
+      - name: Install official independent Iceberg reader
+        run: python -c "import duckdb; duckdb.connect().execute('INSTALL iceberg')"
+      - name: Oracles, real catalogs, independent reader and spilling sort
+        env:
+          REORDER_VERIFY_DUCKDB: '1'
+          REORDER_LARGE_TESTS: '1'
+        run: python -m unittest discover -s tests -v
+      - name: Lint and format
+        run: |
+          ruff check reorder_ledger tests benchmarks
+          ruff format --check reorder_ledger tests benchmarks
+      - name: Build and verify installed CLI outside the source tree
+        run: |
+          python -m build
+          python -m venv /tmp/reorder-wheel
+          /tmp/reorder-wheel/bin/python -m pip install 'dist/reorder_ledger-0.1.0-py3-none-any.whl[external]'
+          cd /tmp
+          /tmp/reorder-wheel/bin/reorder-ledger demo --rows 4096 --dir /tmp/installed-ledger-demo --external
+  impact:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install '.[external,verify]'
+      - run: python -c "import duckdb; duckdb.connect().execute('INSTALL iceberg')"
+      - run: mkdir benchmark-output
+      - name: Cheap retry counterexample
+        run: python benchmarks/impact.py --rows 1000000 --rounds 5 --workload hash-prefix --out benchmark-output/cheap-hash.json
+      - name: Full-table feature computation
+        run: python benchmarks/impact.py --rows 1000000 --rounds 5 --workload analytics-features --out benchmark-output/features.json
+      - name: Interleaved result workers with verified input projections
+        run: python benchmarks/projection.py --rows 1000000 --rounds 3 --workers 3 --out benchmark-output/projection.json
+      - name: Actual disk-spilling sort capture
+        run: python benchmarks/impact.py --rows 1000000 --rounds 3 --workload global-rank --external --out benchmark-output/external-sort.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: paired-impact-results
+          path: benchmark-output
