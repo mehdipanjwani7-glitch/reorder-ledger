@@ -6,6 +6,7 @@ import importlib.metadata
 import json
 import math
 import platform
+import shutil
 import statistics
 import sys
 import tempfile
@@ -110,7 +111,20 @@ def fingerprint(connection, table):
 
 
 def run(rows, rounds, workload="hash-prefix", external=False):
-    connection = duckdb.connect()
+    if (
+        rows >= 500_000
+        and shutil.disk_usage(tempfile.gettempdir()).free < 3_000_000_000
+    ):
+        raise RuntimeError(
+            "Large benchmark needs at least 3 GB free scratch space; use a dedicated runner."
+        )
+    connection = duckdb.connect(
+        config={
+            "memory_limit": "256MiB",
+            "threads": "2",
+            "max_temp_directory_size": "2GiB",
+        }
+    )
     connection.execute("LOAD iceberg")
     data, generate_ms = timed(fixture, connection, rows)
     records = []
@@ -162,7 +176,7 @@ def run(rows, rounds, workload="hash-prefix", external=False):
                 from reorder_ledger.external import compact_external
 
                 compactor = compact_external
-                extra = {"memory_limit_mb": 64}
+                extra = {"memory_limit_mb": 64, "spill_limit_mb": 2048}
             for arm in ("capture", "retry") if trial % 2 == 0 else ("retry", "capture"):
                 infos[arm], timings[arm] = timed(
                     compactor,

@@ -8,6 +8,7 @@ import argparse
 import importlib.metadata
 import json
 import platform
+import shutil
 import statistics
 import sys
 import tempfile
@@ -22,7 +23,20 @@ from reorder_ledger.iceberg import commit, compact_sorted, prepare
 
 
 def run(rows, rounds, workers):
-    connection = duckdb.connect()
+    if (
+        rows >= 500_000
+        and shutil.disk_usage(tempfile.gettempdir()).free < 3_000_000_000
+    ):
+        raise RuntimeError(
+            "Large benchmark needs at least 3 GB free scratch space; use a dedicated runner."
+        )
+    connection = duckdb.connect(
+        config={
+            "memory_limit": "256MiB",
+            "threads": "2",
+            "max_temp_directory_size": "2GiB",
+        }
+    )
     connection.execute("LOAD iceberg")
     data = fixture(connection, rows)
     records = []
