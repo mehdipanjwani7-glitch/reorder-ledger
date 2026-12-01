@@ -10,6 +10,8 @@ The infrastructure problem is documented externally: [AWS describes concurrent w
 
 Existing engines already solve many conflicts. [Databricks documents row-level concurrency, including important reorganization limitations](https://docs.databricks.com/aws/en/optimizations/isolation/row-level-concurrency). Stable row IDs, engine-native retries, smaller maintenance groups, isolated partitions, or avoiding hot-table maintenance may be cheaper than adding another component. This project must earn its integration cost in the buyer's actual workload.
 
+The more recent [Redshift concurrency report, 13 October 2026](https://aws.amazon.com/blogs/big-data/resolving-concurrent-write-conflicts-for-apache-iceberg-tables-in-amazon-redshift/), materially narrows the opportunity: AWS reports that its initial append-resolution rollout reduced fleet conflict errors to nearly zero. Its documented file-level boundary still reruns changes to the same file, including overlapping compaction. That boundary is relevant to this experiment, but does not establish a large residual market. Do not turn historical failed-query percentages into addressable savings for this library. A pilot must first establish that sorted maintenance actually invalidates enough costly jobs in its current engine to justify capture.
+
 ## What must be measured
 
 Use the buyer's own unsuccessful jobs and maintenance history. Count wasted scan/compute time, obsolete batches after layout-only changes, map construction/storage overhead, commit/revalidation latency, and retained-snapshot/map lifetime. Include jobs whose original computation is cheap enough that a retry wins. Preserve the engine's isolation/phantom rules and record all rejected real conflicts.
