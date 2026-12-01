@@ -12,6 +12,7 @@ The [open Iceberg proposal #18020](https://github.com/apache/iceberg/issues/1802
 - [Delta #7407](https://github.com/delta-io/delta/issues/7407) includes an existing fork/prototype for order-preserving compactions, with explicit rejection of reclustering. This is overlapping work, not a missing solution to ordinary compaction.
 - [Lance row ID lineage](https://github.com/lance-format/lance/blob/main/docs/src/format/table/row_id_lineage.md) already maintains stable IDs and maps them to current physical rows. A stable-ID system can address related problems and may be preferable. The target here is a captured rewrite of position-addressed Parquet data without requiring permanent row IDs or primary keys in user schemas.
 - [Lance encoded row ID arrays](https://github.com/lance-format/lance/blob/main/rust/lance-table/src/rowids/encoded_array.rs) already encode integer offsets from a base. Frame-of-reference encoding, bit packing, run encoding, block hashes, and sparse reads are established techniques. None is presented as a new mathematical invention.
+- [Iceberg's efficient column update proposal #15146](https://github.com/apache/iceberg/issues/15146) addresses wide-table feature/embedding write amplification through a new representation. Column-granular work and concurrency are not new concepts. This prototype still writes full v2 replacement rows; its projection receipts target avoiding repeated computation when logical input columns stayed unchanged. They do not implement that proposal or establish a first-ever semantic concurrency algorithm.
 
 ## Specific target to falsify
 
@@ -20,3 +21,5 @@ Capture arbitrary sorted rewrites over actual Parquet rows, emit an integrity-bo
 The map should remain near packed-array size for random permutations, collapse for contiguous relocation, and permit sparse rebase without loading the whole map. Map construction is additional work: its time and bytes must be included in the break-even calculation. A fast rebase that costs more overall than a retry is not a useful result for that workload.
 
 The first integration is deliberately version-bounded and local. A successful prototype is evidence for this contract, not proof that nobody has ever built it, production readiness, or revenue. No customer validation has been obtained.
+
+The additional projection contract is checked against actual selected old/new cells and equal row multiplicity. It allows interleaved output-column jobs only when their complete declared input view stays unchanged. This follows a standard equivalence argument; no claim to invent projection semantics, optimistic validation, or column-level concurrency is made.

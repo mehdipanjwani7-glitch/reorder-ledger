@@ -16,6 +16,8 @@ Use the buyer's own unsuccessful jobs and maintenance history. Count wasted scan
 
 The commercial acceptance gate is positive TOTAL net benefit under representative concurrency and maintenance frequencies, with correctness agreed against the buyer's oracle. A fast isolated lookup or a GitHub star count is insufficient. No dollar saving should be calculated from synthetic local timings without measured infrastructure usage and actual contracted prices.
 
+For result-column workers, the pilot must also test whether complete logical input projections can be extracted from the real query plans. Verified projection preservation can retain completed jobs across other output updates, but any new/deleted row or changed input may invalidate a global computation. The validation reads actual selected source row groups and replacement files; measure that cost rather than assuming it is free. Physical-order-dependent queries and untracked external inputs do not qualify.
+
 ## A possible paid scope
 
 A design-partner pilot could integrate capture with one engine's sorted rewrite path, preserve one prepared mutation type, add read-only metrics first, and compare complete job costs. If the pilot succeeds, support and connector maintenance could become a service. An enterprise product would need version compatibility, distributed commit-state recovery, immutable-object verification, retention/GC coordination, and independent security/correctness review. Those are substantial remaining engineering work, not capabilities already shipped.
