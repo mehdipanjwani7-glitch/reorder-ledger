@@ -50,7 +50,7 @@ def fixture(connection, rows):
     ).to_arrow_table()
 
 
-def query(connection, table, workload="hash-prefix"):
+def query(connection, table, workload="hash-prefix", prefix="000"):
     """A deterministic content-based selection; may cross ONLY layout changes.
 
     This is not a claim to infer a complete SQL read set. The default layout-only
@@ -86,7 +86,12 @@ def query(connection, table, workload="hash-prefix"):
                 'amount:'||amount_rank::VARCHAR||',payload:'||payload_rank::VARCHAR||',cohort:'||cohort_rank::VARCHAR AS digest
             FROM ranked WHERE starts_with(sha256(payload),'000')
         """
-    rows = connection.execute(sql, [paths]).fetchall()
+    if workload in ("hash-prefix", "analytics-features"):
+        sql = sql.replace("'000'", "?")
+        parameters = [paths, prefix]
+    else:
+        parameters = [paths]
+    rows = connection.execute(sql, parameters).fetchall()
     positions = [(path, pos) for path, pos, *_ in rows]
     replacement = pa.Table.from_pylist(
         [dict(zip(["id", "cohort", "payload", "digest"], r[2:])) for r in rows]

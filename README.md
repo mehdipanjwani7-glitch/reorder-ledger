@@ -61,10 +61,24 @@ result = commit(table, batch)
 
 `prepare()` uses the table object's captured metadata; refreshing it after the query but before preparing the batch would misidentify the query's base. The caller must keep selection, input snapshot, and output together. `commit()` refreshes and validates on every attempt.
 
-Two explicit contracts prevent broad claims about SQL concurrency:
+Three explicit contracts prevent broad claims about SQL concurrency:
 
 - **`layout-only` (default):** intervening transitions must be retained, captured layout rewrites. Any logical mutation or unknown operation requires query-level revalidation/retry. This supports retaining a completed deterministic query across pure reorganizations, including computations with global dependencies.
 - **`position-readset`:** the caller supplies the complete explicit physical row read set. Captured position mutations on disjoint rows may interleave, but any changed/deleted read row blocks the batch. This is not a predicate/range/phantom validator. A query engine must keep responsibility for those semantics.
+- **`projection`:** the query engine declares its complete logical input columns. Other updates may interleave only if actual source/replacement cell comparisons establish that those columns and row multiplicity stayed unchanged. This permits result-column workers to retain global feature computations over unchanged input columns. Changed inputs, membership changes, unknown writers, and overlapping writes still block it. Physical-order-dependent or nondeterministic queries are outside this contract.
+
+For a feature worker that reads `text`/`language` and writes an embedding/result column:
+
+```python
+batch = prepare(
+    table, selected_positions, replacement=replacement_rows,
+    scope="projection",
+    read_columns=["text", "language"],
+    preserve_columns=["text", "language"],
+)
+```
+
+`preserve_columns` is verified from actual selected source cells and replacement data at preparation and again from immutable files at commit. A false declaration in serialized JSON cannot create a valid receipt. These checks can read full source row groups; their I/O belongs in the cost comparison. This preserves completed computation; it does not implement Iceberg column files or eliminate full-row write amplification.
 
 Schema/table changes, missing history/maps, corrupt blocks, genuine read/write conflicts, unsupported delete formats, incompatible physical field IDs, and exhausted catalog retries produce errors. There is no guessed-position or unconditional-commit fallback.
 
@@ -88,6 +102,8 @@ python benchmarks/impact.py --rows 1000000 --rounds 5 \
   --workload hash-prefix --out /tmp/reorder-hash.json
 python benchmarks/impact.py --rows 1000000 --rounds 5 \
   --workload analytics-features --out /tmp/reorder-features.json
+python benchmarks/projection.py --rows 1000000 --rounds 3 \
+  --workers 3 --out /tmp/reorder-projection.json
 ```
 
 The impact harness creates two actual Iceberg tables from identical data. One retains its pre-sort output through a map; the other rejects its obsolete batch and repeats the same original query against the new layout. It verifies equal selected outputs and equal final table fingerprints. Small-case tests compare exact row multisets.

@@ -8,6 +8,10 @@ For a position-addressed mutation deleting D ⊆ L and appending already-compute
 
 This contract is narrower than arbitrary SQL serializability. Default `layout-only` batches refuse all intervening logical changes. An explicit `position-readset` batch can cross this adapter's position mutations only when every declared read row remains live after remapping. The caller must declare a complete read set and retain any predicate, range, phantom, external-input, or business-action validation performed by its query engine.
 
+`projection` scope declares a complete logical column projection P used by a deterministic, physical-order-independent query. An intervening one-for-one replacement that leaves every P cell unchanged preserves the entire projected table multiset, so it preserves that query's input. The adapter compares actual selected source and replacement cells, both during preparation and from immutable files at commit, before publishing field-ID preservation receipts. All pending write positions must still be live. Membership changes, changes to any input field, unknown writers, or an overlapping write require revalidation. This is a conditional equivalence argument, not automatic inference of a SQL query's dependencies.
+
+Every receipt also binds its exact child/parent snapshot IDs, table UUID, and schema digest. Copying an old receipt into an ordinary append cannot disguise a logical change. Preservation checks may read complete source row groups, which can be a substantial cost. Row values are still written using standard full-row v2 replacements; no efficient-column-update format is implemented.
+
 ## Capture
 
 Both compactors read complete live data-file sets. Physical Arrow schemas must map to the current Iceberg schema by field ID and type. A drop/re-add under the same name therefore cannot copy the old field's values into a newly identified field. Partitioned or incompatible schema projections are refused.

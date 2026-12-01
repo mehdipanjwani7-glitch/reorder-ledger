@@ -7,6 +7,7 @@ are rejected. Catalog compare-and-swap remains authoritative on every attempt.
 
 from __future__ import annotations
 
+import bisect
 import hashlib
 import json
 import time
@@ -234,6 +235,10 @@ def _commit(
                 sum(f.record_count for f in survivors[ManifestContent.DELETES])
             ),
             **properties,
+            PREFIX + "snapshot": str(snapshot_id),
+            PREFIX + "parent": str(parent),
+            PREFIX + "table": str(table.metadata.table_uuid),
+            PREFIX + "schema": schema_hash(table),
         },
     )
     snapshot = Snapshot(
@@ -385,6 +390,8 @@ class Mutation:
     additions: tuple[tuple[str, str], ...] = ()
     operation_id: str = ""
     scope: str = "layout-only"
+    read_columns: tuple[int, ...] = ()
+    preserved_columns: tuple[int, ...] = ()
 
     def __post_init__(self):
         try:
@@ -395,8 +402,26 @@ class Mutation:
             bytes.fromhex(self.schema_sha256)
             if type(self.base_snapshot) is not int or self.base_snapshot <= 0:
                 raise ValueError("Invalid base snapshot")
-            if self.scope not in ("layout-only", "position-readset"):
+            if self.scope not in ("layout-only", "position-readset", "projection"):
                 raise ValueError("Unknown validation scope")
+            for columns in (self.read_columns, self.preserved_columns):
+                if (
+                    not isinstance(columns, tuple)
+                    or len(columns) != len(set(columns))
+                    or len(columns) > 1024
+                    or any(type(c) is not int or not 0 < c < 2**31 for c in columns)
+                ):
+                    raise ValueError("Invalid column projection")
+            if self.scope == "projection" and (
+                not self.read_columns or self.reads != self.deletes
+            ):
+                raise ValueError(
+                    "Projection scope needs logical input columns and only the selected write positions"
+                )
+            if self.scope != "projection" and self.read_columns:
+                raise ValueError("Logical column contracts require projection scope")
+            if self.preserved_columns and not self.additions:
+                raise ValueError("A delete-only batch cannot preserve membership")
             for positions in (self.reads, self.deletes):
                 if (
                     not isinstance(positions, tuple)
@@ -445,6 +470,8 @@ class Mutation:
             "additions": self.additions,
             "operation_id": self.operation_id,
             "scope": self.scope,
+            "read_columns": self.read_columns,
+            "preserved_columns": self.preserved_columns,
         }
 
     @property
@@ -462,16 +489,86 @@ class Mutation:
         data = json.loads(Path(path).read_text())
         for name in ("reads", "deletes", "additions"):
             data[name] = tuple(tuple(p) for p in data[name])
+        for name in ("read_columns", "preserved_columns"):
+            data[name] = tuple(data.get(name, ()))
         return cls(**data)
 
 
-def prepare(table, deletes, *, reads=None, replacement=None, scope="layout-only"):
+def _column_ids(table, names):
+    if (
+        not isinstance(names, (list, tuple))
+        or len(names) != len(set(names))
+        or len(names) > 1024
+    ):
+        raise Conflict("Column contracts require a unique explicit list.")
+    try:
+        return tuple(table.schema().find_field(name).field_id for name in names)
+    except ValueError as error:
+        raise Conflict("Column contract refers to an unknown field.") from error
+
+
+def _read_cells(table, positions, names):
+    """Read required source row groups/columns, then restore request order."""
+    groups = {}
+    for slot, (path, pos) in enumerate(positions):
+        groups.setdefault(path, []).append((slot, pos))
+    pieces, slots = [], []
+    for path, wanted in groups.items():
+        parquet = pq.ParquetFile(local(path))
+        check_physical_schema(table, parquet.schema_arrow)
+        starts = [0]
+        for group in range(parquet.metadata.num_row_groups):
+            starts.append(starts[-1] + parquet.metadata.row_group(group).num_rows)
+        row_groups = {}
+        for slot, pos in wanted:
+            if type(pos) is not int or not 0 <= pos < starts[-1]:
+                raise Conflict("Projection proof references an invalid source cell.")
+            group = bisect.bisect_right(starts, pos) - 1
+            row_groups.setdefault(group, []).append((slot, pos - starts[group]))
+        for group, points in row_groups.items():
+            block = parquet.read_row_group(group, columns=names)
+            selected = block.take(pa.array([p for _, p in points], type=pa.int64()))
+            pieces.append(selected)
+            slots.extend(s for s, _ in points)
+    combined = pa.concat_tables(pieces)
+    return combined.take(pa.array(np.argsort(slots), type=pa.int64()))
+
+
+def _verify_preservation(table, positions, replacement, columns):
+    if len(replacement) != len(positions):
+        raise Conflict(
+            "Projection preservation requires one replacement per removed row."
+        )
+    names = [table.schema().find_field(c).name for c in columns]
+    before = _read_cells(table, positions, names)
+    try:
+        after = replacement.select(names).cast(before.schema)
+    except (KeyError, pa.ArrowException) as error:
+        raise Conflict(
+            "Replacement cannot establish its preserved projection."
+        ) from error
+    if not before.equals(after):
+        raise Conflict("A declared preserved input column actually changed.")
+
+
+def prepare(
+    table,
+    deletes,
+    *,
+    reads=None,
+    replacement=None,
+    scope="layout-only",
+    read_columns=(),
+    preserve_columns=(),
+):
     """Freeze a POSITION-ADDRESSED batch after its query already ran.
 
     All predicate/range/phantom checks belong to the supplying query engine. The
     supported contract is a complete explicit row read set, not arbitrary SQL.
     """
     _check(table)
+    read_ids = _column_ids(table, read_columns)
+    preserve_ids = _column_ids(table, preserve_columns)
     deletes = tuple((str(p), pos) for p, pos in deletes)
     reads = tuple((str(p), pos) for p, pos in (reads if reads is not None else deletes))
     if (
@@ -497,6 +594,10 @@ def prepare(table, deletes, *, reads=None, replacement=None, scope="layout-only"
         ):
             raise Conflict("Read set does not refer to live source rows.")
     additions = []
+    if preserve_ids:
+        if replacement is None:
+            raise Conflict("Deleting rows does not preserve a table projection.")
+        _verify_preservation(table, deletes, replacement, preserve_ids)
     if replacement is not None:
         for file in _dataframe_to_data_files(table.metadata, replacement, table.io):
             additions.append((file.file_path, sha(file.file_path)))
@@ -509,6 +610,8 @@ def prepare(table, deletes, *, reads=None, replacement=None, scope="layout-only"
         tuple(additions),
         str(uuid.uuid4()),
         scope,
+        read_ids,
+        preserve_ids,
     )
 
 
@@ -543,6 +646,15 @@ def rebase(table, mutation):
     for snapshot in _history(table, mutation.base_snapshot):
         props = snapshot.summary.additional_properties if snapshot.summary else {}
         kind = props.get(PREFIX + "kind")
+        if kind in ("layout", "mutation") and (
+            props.get(PREFIX + "snapshot") != str(snapshot.snapshot_id)
+            or props.get(PREFIX + "parent") != str(snapshot.parent_snapshot_id)
+            or props.get(PREFIX + "table") != mutation.table_uuid
+            or props.get(PREFIX + "schema") != mutation.schema_sha256
+        ):
+            raise Conflict(
+                "Transition receipt does not bind this exact snapshot; copied metadata is not a proof."
+            )
         if props.get(PREFIX + "operation") == mutation.operation_id:
             if props.get(PREFIX + "mutation") != mutation.digest:
                 raise Conflict("Operation identity was reused for another batch.")
@@ -552,6 +664,25 @@ def rebase(table, mutation):
                 raise Conflict(
                     "A logical change requires query-level revalidation for a layout-only batch."
                 )
+            if mutation.scope == "projection":
+                try:
+                    preserved = json.loads(
+                        props.get(PREFIX + "preserved-columns", "[]")
+                    )
+                    if not isinstance(preserved, list) or any(
+                        type(c) is not int for c in preserved
+                    ):
+                        raise ValueError("Malformed preservation receipt")
+                except (TypeError, ValueError) as error:
+                    raise Conflict(
+                        "Malformed intervening projection receipt."
+                    ) from error
+                if props.get(PREFIX + "membership-preserved") != "true" or not set(
+                    mutation.read_columns
+                ) <= set(preserved):
+                    raise Conflict(
+                        "An intervening logical change can affect the query's input projection."
+                    )
             # Our position mutations do not relocate existing rows. Live read-set
             # overlap is checked against current delete files after all remaps.
             continue
@@ -678,6 +809,15 @@ def commit(table, mutation, *, attempts=3, before_cas=None):
             if sha(path) != expected:
                 raise Conflict("Prepared replacement bytes changed.")
             added.append(parquet_file_to_data_file(table.io, table.metadata, path))
+        if mutation.preserved_columns:
+            replacement = pa.concat_tables(
+                [pq.read_table(local(path)) for path, _ in mutation.additions]
+            )
+            # Actual immutable bytes are checked again; JSON declarations alone
+            # are not accepted as evidence that a column stayed unchanged.
+            _verify_preservation(
+                table, mutation.deletes, replacement, mutation.preserved_columns
+            )
         if before_cas:
             before_cas(attempt)
         try:
@@ -689,7 +829,15 @@ def commit(table, mutation, *, attempts=3, before_cas=None):
                 ],
                 add_deletes=[file],
                 kind="mutation",
-                properties={PREFIX + "mutation": mutation.digest},
+                properties={
+                    PREFIX + "mutation": mutation.digest,
+                    PREFIX + "preserved-columns": json.dumps(
+                        mutation.preserved_columns
+                    ),
+                    PREFIX + "membership-preserved": "true"
+                    if mutation.preserved_columns
+                    else "false",
+                },
                 operation_id=mutation.operation_id,
             )
             return {**stats, "snapshot": snapshot, "attempts": attempt + 1}

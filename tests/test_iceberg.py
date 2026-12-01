@@ -112,6 +112,153 @@ class IcebergTests(unittest.TestCase):
             commit(self.table, batch)
         self.assertEqual(bag(self.table), Counter(self.base[4:]))
 
+    def test_global_projection_job_survives_result_column_updates_and_two_sorts(self):
+        total = sum(i for i, _ in self.base)
+        output = pa.Table.from_pylist(
+            [{"id": 8, "value": f"total={total}"}], schema=self.schema
+        )
+        pending = prepare(
+            self.table,
+            [(self.file, 0)],
+            replacement=output,
+            scope="projection",
+            read_columns=["id"],
+            preserve_columns=["id"],
+        )
+        peer = prepare(
+            self.table,
+            [(self.file, 4)],
+            replacement=pa.Table.from_pylist(
+                [{"id": 7, "value": "peer result"}], schema=self.schema
+            ),
+            preserve_columns=["id"],
+        )
+        compact_sorted(self.table, ["id"], rows_per_file=2)
+        commit(self.table, peer)
+        compact_sorted(self.table, ["value"], rows_per_file=2)
+        result = commit(self.table, pending)
+        expected = Counter(self.base)
+        expected[(8, "z")] -= 1
+        expected[(7, "e")] -= 1
+        expected[(8, f"total={total}")] += 1
+        expected[(7, "peer result")] += 1
+        self.assertEqual(bag(self.table), +expected)
+        self.assertEqual(result["maps"], 2)
+
+    def test_projection_contract_blocks_a_true_input_column_change(self):
+        pending = prepare(
+            self.table, [(self.file, 0)], scope="projection", read_columns=["id"]
+        )
+        peer = prepare(
+            self.table,
+            [(self.file, 4)],
+            replacement=pa.Table.from_pylist(
+                [{"id": 70, "value": "e"}], schema=self.schema
+            ),
+            preserve_columns=["value"],
+        )
+        commit(self.table, peer)
+        with self.assertRaisesRegex(Conflict, "input projection"):
+            commit(self.table, pending)
+
+    def test_projection_contract_blocks_row_membership_changes(self):
+        pending = prepare(
+            self.table, [(self.file, 0)], scope="projection", read_columns=["id"]
+        )
+        commit(self.table, prepare(self.table, [(self.file, 4)]))
+        with self.assertRaisesRegex(Conflict, "input projection"):
+            commit(self.table, pending)
+
+    def test_copied_receipt_cannot_disguise_an_append_as_projection_preserving(self):
+        pending = prepare(
+            self.table, [(self.file, 0)], scope="projection", read_columns=["id"]
+        )
+        peer = prepare(
+            self.table,
+            [(self.file, 4)],
+            replacement=pa.Table.from_pylist(
+                [{"id": 7, "value": "peer"}], schema=self.schema
+            ),
+            preserve_columns=["id"],
+        )
+        commit(self.table, peer)
+        copied = dict(self.table.current_snapshot().summary.additional_properties)
+        self.table.append(
+            pa.Table.from_pylist([{"id": 99, "value": "new row"}], schema=self.schema),
+            snapshot_properties=copied,
+        )
+        with self.assertRaisesRegex(Conflict, "copied metadata"):
+            commit(self.table, pending)
+
+    def test_false_column_preservation_declaration_cannot_be_published(self):
+        replacement = pa.Table.from_pylist(
+            [{"id": 80, "value": "changed"}], schema=self.schema
+        )
+        with self.assertRaisesRegex(Conflict, "actually changed"):
+            prepare(
+                self.table,
+                [(self.file, 0)],
+                replacement=replacement,
+                preserve_columns=["id"],
+            )
+        batch = prepare(self.table, [(self.file, 0)], replacement=replacement)
+        field_id = self.table.schema().find_field("id").field_id
+        forged = dataclasses.replace(batch, preserved_columns=(field_id,))
+        head = self.table.current_snapshot().snapshot_id
+        with self.assertRaisesRegex(Conflict, "actually changed"):
+            commit(self.table, forged)
+        self.assertEqual(self.table.current_snapshot().snapshot_id, head)
+        self.assertEqual(bag(self.table), Counter(self.base))
+
+    def test_preservation_receipt_requires_equal_row_multiplicity(self):
+        replacement = pa.Table.from_pylist(
+            [{"id": 8, "value": "x"}, {"id": 8, "value": "x"}], schema=self.schema
+        )
+        with self.assertRaisesRegex(Conflict, "one replacement"):
+            prepare(
+                self.table,
+                [(self.file, 0)],
+                replacement=replacement,
+                preserve_columns=["id"],
+            )
+
+    def test_projection_preservation_handles_nulls_and_saved_contracts(self):
+        pending = prepare(
+            self.table, [(self.file, 0)], scope="projection", read_columns=["value"]
+        )
+        packet = self.root / "projection.json"
+        pending.save(packet)
+        loaded = type(pending).load(packet)
+        self.assertEqual(loaded.digest, pending.digest)
+        peer = prepare(
+            self.table,
+            [(self.file, 2)],
+            replacement=pa.Table.from_pylist(
+                [{"id": 30, "value": None}], schema=self.schema
+            ),
+            preserve_columns=["value"],
+        )
+        commit(self.table, peer)
+        commit(self.table, loaded)
+        self.assertEqual(sum(bag(self.table).values()), len(self.base) - 1)
+        self.assertIn((30, None), bag(self.table))
+
+    def test_preserved_projection_does_not_allow_overwriting_the_same_row(self):
+        pending = prepare(
+            self.table, [(self.file, 0)], scope="projection", read_columns=["id"]
+        )
+        peer = prepare(
+            self.table,
+            [(self.file, 0)],
+            replacement=pa.Table.from_pylist(
+                [{"id": 8, "value": "newer"}], schema=self.schema
+            ),
+            preserve_columns=["id"],
+        )
+        commit(self.table, peer)
+        with self.assertRaisesRegex(Conflict, "read set"):
+            commit(self.table, pending)
+
     def test_layout_only_query_batch_rejects_any_intervening_logical_mutation(self):
         old = prepare(self.table, [(self.file, 0)])
         peer = prepare(self.table, [(self.file, 3)])
