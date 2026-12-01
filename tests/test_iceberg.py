@@ -79,6 +79,33 @@ class IcebergTests(unittest.TestCase):
         expected[(7, "e")] -= 1
         self.assertEqual(bag(self.table), +expected)
 
+    def test_bench_reader_applies_position_deletes_before_global_features(self):
+        import duckdb
+
+        from benchmarks.impact import fixture, query
+
+        connection = duckdb.connect()
+        data = fixture(connection, 20000)
+        table = self.catalog.create_table(
+            "test.workload", data.schema, properties={"format-version": "2"}
+        )
+        table.append(data)
+        positions, output = query(connection, table, "analytics-features")
+        self.assertGreater(len(positions), 0)
+        batch = prepare(
+            table,
+            positions,
+            replacement=output,
+            preserve_columns=["id", "cohort", "payload"],
+        )
+        commit(table, batch)
+        _, repeated = query(connection, table, "analytics-features")
+        self.assertEqual(
+            sorted(output.to_pylist(), key=lambda r: r["id"]),
+            sorted(repeated.to_pylist(), key=lambda r: r["id"]),
+        )
+        self.assertEqual(table.scan().count(), len(data))
+
     def test_genuine_write_overlap_still_aborts(self):
         old = prepare(self.table, [(self.file, 0)], scope="position-readset")
         peer = prepare(self.table, [(self.file, 0)])

@@ -21,7 +21,14 @@ from pyiceberg.manifest import ManifestContent
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from reorder_ledger.errors import Conflict
-from reorder_ledger.iceberg import commit, compact_sorted, entries, prepare, rebase
+from reorder_ledger.iceberg import (
+    commit,
+    compact_sorted,
+    delete_positions,
+    entries,
+    prepare,
+    rebase,
+)
 
 
 def timed(function, *args, **kwargs):
@@ -52,23 +59,43 @@ def fixture(connection, rows):
 
 
 def query(connection, table, workload="hash-prefix", prefix="000"):
-    """A deterministic content-based selection; may cross ONLY layout changes.
+    """A deterministic logical-column query with physical output addresses.
 
     This is not a claim to infer a complete SQL read set. The default layout-only
     mutation refuses any logical commit between its base and the current head.
     """
     paths = [e.data_file.file_path for e in entries(table)[ManifestContent.DATA]]
+    masks = delete_positions(table)
+    pairs = [(p, pos) for p, positions in masks.items() for pos in positions]
+    connection.register(
+        "__benchmark_deleted",
+        pa.table(
+            {
+                "file": pa.array([p for p, _ in pairs], type=pa.string()),
+                "pos": pa.array([pos for _, pos in pairs], type=pa.int64()),
+            }
+        ),
+    )
+    # Keep physical addresses, but apply the actual Iceberg position deletes
+    # BEFORE windowing/predicates. Raw Parquet includes retired row versions.
+    connection.sql(
+        """
+        SELECT s.* FROM read_parquet(?,filename=true,file_row_number=true) s
+        ANTI JOIN __benchmark_deleted d ON s.filename=d.file AND s.file_row_number=d.pos
+    """,
+        params=[paths],
+    ).create_view("__benchmark_rows", replace=True)
     sql = (
         """
         SELECT filename, file_row_number, id, cohort, payload, sha256(payload) AS digest
-        FROM read_parquet(?, filename=true, file_row_number=true)
+        FROM __benchmark_rows
         WHERE starts_with(sha256(payload), '000')
     """
         if workload == "hash-prefix"
         else """
         WITH ranked AS (
             SELECT *, row_number() OVER (ORDER BY payload,id) AS global_rank
-            FROM read_parquet(?, filename=true, file_row_number=true)
+            FROM __benchmark_rows
         )
         SELECT filename,file_row_number,id,cohort,payload,'rank:'||global_rank::VARCHAR AS digest
         FROM ranked WHERE id%4096=0
@@ -81,7 +108,7 @@ def query(connection, table, workload="hash-prefix", prefix="000"):
                     row_number() OVER (ORDER BY (id*104729)%1000003,payload) AS amount_rank,
                     row_number() OVER (ORDER BY payload,id) AS payload_rank,
                     row_number() OVER (PARTITION BY cohort ORDER BY (id*104729)%1000003,payload) AS cohort_rank
-                FROM read_parquet(?,filename=true,file_row_number=true)
+                FROM __benchmark_rows
             )
             SELECT filename,file_row_number,id,cohort,payload,
                 'amount:'||amount_rank::VARCHAR||',payload:'||payload_rank::VARCHAR||',cohort:'||cohort_rank::VARCHAR AS digest
@@ -89,9 +116,9 @@ def query(connection, table, workload="hash-prefix", prefix="000"):
         """
     if workload in ("hash-prefix", "analytics-features"):
         sql = sql.replace("'000'", "?")
-        parameters = [paths, prefix]
+        parameters = [prefix]
     else:
-        parameters = [paths]
+        parameters = []
     rows = connection.execute(sql, parameters).fetchall()
     positions = [(path, pos) for path, pos, *_ in rows]
     replacement = pa.Table.from_pylist(
